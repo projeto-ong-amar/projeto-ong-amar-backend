@@ -121,6 +121,31 @@ as variáveis e configurações externas do ambiente implantado; o relato de QA 
 issue #33 confirmou exposição apenas no `dev` da versão histórica `a0ae1ff`,
 anterior à correção do PR #41, não em produção.
 
+### Data de cadastro de usuários e bancos existentes
+
+`GET /usuarios` retorna `dataCadastro` para novos usuários. Usuários anteriores
+à introdução da coluna podem retornar `null` (data histórica desconhecida);
+o consumidor deve exibir, por exemplo, “Não informada”, sem converter `null`
+em uma data. Novos cadastros recebem a data automaticamente e edições não
+reescrevem esse valor.
+
+Em desenvolvimento, `spring.jpa.hibernate.ddl-auto=update` adiciona a coluna
+nullable sem apagar usuários. Reinicie o backend com esta versão para corrigir
+a falha `Unknown column 'u1_0.data_cadastro'`. Não recrie o banco, não desative
+o modo estrito do MySQL e não preencha datas desconhecidas com datas fictícias.
+
+Para ambientes com migração manual, após backup e confirmação de que a coluna
+ainda não existe, o DDL equivalente é:
+
+```sql
+ALTER TABLE usuario ADD COLUMN data_cadastro DATETIME(6) NULL DEFAULT NULL;
+```
+
+`schema.sql` é referência para criação, não uma migração de bancos existentes.
+A sintaxe `ADD COLUMN IF NOT EXISTS` foi removida por não ser suportada no
+MySQL 8. Se a coluna já existe com outra definição, revise o esquema antes de
+aplicar qualquer alteração manual.
+
 ## Quick Start
 
 ### Pre-requisitos
