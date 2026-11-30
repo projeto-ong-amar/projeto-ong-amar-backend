@@ -17,7 +17,8 @@ public class Usuario {
   private TipoUsuario tipoUsuario;
   private String status;
   private int versaoToken;
-  @Column(name = "data_cadastro", nullable = false, updatable = false)
+  // Usuários anteriores à criação da coluna não têm data histórica conhecida.
+  @Column(name = "data_cadastro", updatable = false)
   private LocalDateTime dataCadastro;
 
   @PrePersist

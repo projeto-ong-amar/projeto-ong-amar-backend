@@ -66,6 +66,19 @@ class UsuarioControllerTest {
     }
 
     @Test
+    @DisplayName("GET /usuarios deve aceitar data de cadastro desconhecida para usuário legado")
+    void deveListarUsuarioLegadoSemInventarDataCadastro() throws Exception {
+        usuario.setDataCadastro(null);
+        when(service.listarTodos()).thenReturn(List.of(usuario));
+
+        mockMvc.perform(get("/usuarios"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(42))
+                .andExpect(jsonPath("$[0].dataCadastro").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$[0].senha").doesNotExist());
+    }
+
+    @Test
     @DisplayName("GET /usuarios com filtro por tipo também deve incluir o id")
     void deveListarUsuariosPorTipoComId() throws Exception {
         when(service.listarPorTipo("VOLUNTARIO")).thenReturn(List.of(usuario));
