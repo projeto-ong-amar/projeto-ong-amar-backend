@@ -29,11 +29,11 @@ CREATE TABLE IF NOT EXISTS usuario (
     tipo_usuario ENUM('ADMINISTRADOR', 'VOLUNTARIO') NOT NULL,
     status VARCHAR(45) NOT NULL,
     versao_token INT NOT NULL DEFAULT 0,
-    data_cadastro DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    data_cadastro DATETIME(6) NULL DEFAULT NULL
 );
 
-ALTER TABLE usuario
-    ADD COLUMN IF NOT EXISTS data_cadastro DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;
+-- Bancos existentes são atualizados pelo ddl-auto=update em desenvolvimento.
+-- Não preencher datas históricas desconhecidas com o instante da migração.
 
 CREATE TABLE IF NOT EXISTS token_recuperacao_senha (
     id BIGINT PRIMARY KEY AUTO_INCREMENT NOT NULL,
