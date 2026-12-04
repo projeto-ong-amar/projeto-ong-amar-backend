@@ -8,17 +8,24 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.validation.autoconfigure.ValidationConfigurationCustomizer;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultMatcher;
 import school.sptech.projeto_amar.config.GerenciadorTokenJwt;
 import school.sptech.projeto_amar.domain.*;
 import school.sptech.projeto_amar.domain.enums.*;
 import school.sptech.projeto_amar.dto.usuario.UsuarioDetalhesDTO;
 import school.sptech.projeto_amar.repository.*;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -30,6 +37,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "spring.ai.google.genai.api-key=test-key")
 @AutoConfigureMockMvc
 class ResponsavelMovimentacaoIntegrationTest {
+    // Em UTC já é dia 23, mas ainda é dia 22 no fuso do reteste.
+    private static final Clock RELOGIO_VALIDACAO =
+            Clock.fixed(Instant.parse("2026-11-23T01:30:00Z"), ZoneId.of("America/Sao_Paulo"));
+    private static final LocalDate HOJE = LocalDate.now(RELOGIO_VALIDACAO);
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ConfiguracaoValidacao {
+        @Bean
+        ValidationConfigurationCustomizer relogioValidacao() {
+            return configuracao -> configuracao.clockProvider(() -> RELOGIO_VALIDACAO);
+        }
+    }
+
     @Autowired private MockMvc mockMvc;
     @Autowired private GerenciadorTokenJwt jwt;
     @Autowired private UsuarioRepository usuarioRepository;
@@ -66,8 +86,8 @@ class ResponsavelMovimentacaoIntegrationTest {
         lote = new ProdutoLote();
         lote.setProduto(produto);
         lote.setQuantidade(1000);
-        lote.setDataEntrada(LocalDate.now());
-        lote.setValidade(LocalDate.now().plusMonths(6));
+        lote.setDataEntrada(HOJE);
+        lote.setValidade(HOJE.plusMonths(6));
         lote = loteRepository.save(lote);
         csrf = mockMvc.perform(get("/csrf")).andReturn().getResponse().getCookie("XSRF-TOKEN");
         assertNotNull(csrf);
@@ -134,7 +154,7 @@ class ResponsavelMovimentacaoIntegrationTest {
         Usuario editor = criarUsuario(perfil);
         // Primeiro altera somente a data; depois altera também a quantidade.
         for (int quantidade : List.of(2, 7)) {
-            LocalDate novaData = LocalDate.now().minusDays(quantidade);
+            LocalDate novaData = HOJE.minusDays(quantidade);
             String corpo = corpo(tipo, "", quantidade, original.getMotivo(), novaData);
             mockMvc.perform(put(rota(tipo) + "/" + original.getId())
                     .cookie(autenticar(editor), csrf).header("X-XSRF-TOKEN", csrf.getValue())
@@ -175,7 +195,7 @@ class ResponsavelMovimentacaoIntegrationTest {
     @DisplayName("BUG-08: histórico de entrada expõe a validade do lote; saída continua sem validade")
     void historicoExpoeValidadeDaEntrada(TipoMovimentacao tipo, TipoUsuario perfil) throws Exception {
         Usuario usuario = criarUsuario(perfil);
-        LocalDate validade = LocalDate.now().plusMonths(6);
+        LocalDate validade = HOJE.plusMonths(6);
         criarMovimentacao(tipo, usuario, "");
         var original = movimentacaoRepository.findByTipoAndProdutoId(tipo, produto.getId()).getFirst();
         String registro = "$.content[?(@.id == " + original.getId() + ")]";
@@ -193,7 +213,7 @@ class ResponsavelMovimentacaoIntegrationTest {
     void historicoDeEntradaAceitaValidadeAusente(TipoMovimentacao tipo, TipoUsuario perfil) throws Exception {
         Usuario usuario = criarUsuario(perfil);
         String corpo = corpo(tipo, "", 2, "Sem validade")
-                .replace("\"" + LocalDate.now().plusMonths(6) + "\"", "null");
+                .replace("\"" + HOJE.plusMonths(6) + "\"", "null");
         mockMvc.perform(post(rota(tipo)).cookie(autenticar(usuario), csrf)
                 .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(corpo))
                 .andExpect(status().isCreated());
@@ -210,7 +230,7 @@ class ResponsavelMovimentacaoIntegrationTest {
     @DisplayName("BUG-08: histórico devolve validade nula para entrada antiga sem vínculo com lote")
     void historicoDeEntradaSemVinculoComLote() throws Exception {
         var entrada = new Movimentacao();
-        entrada.setData(LocalDate.now().minusDays(1));
+        entrada.setData(HOJE.minusDays(1));
         entrada.setMotivo("Entrada histórica");
         entrada.setTipo(TipoMovimentacao.ENTRADA);
         entrada.setProduto(produto);
@@ -253,16 +273,26 @@ class ResponsavelMovimentacaoIntegrationTest {
         var original = movimentacaoRepository.findByTipoAndProdutoId(tipo, produto.getId()).getFirst();
         var lotesAntes = loteRepository.findByProdutoIdAndQuantidadeGreaterThanOrderByValidadeAsc(produto.getId(), 0);
         long totalMovimentacoes = movimentacaoRepository.count();
-        for (String data : List.of("\"" + LocalDate.now().plusDays(1) + "\"", "null", "\"data-invalida\"")) {
-            String campo = tipo == TipoMovimentacao.ENTRADA ? "dataEntrada" : "dataSaida";
-            String corpo = corpo(tipo, "", 7, "Data invalida")
-                    .replace("\"" + campo + "\":\"" + LocalDate.now() + "\"", "\"" + campo + "\":" + data);
-            rejeitarCriacaoEEdicao(tipo, usuario, original.getId(), corpo);
-        }
+        String campo = tipo == TipoMovimentacao.ENTRADA ? "dataEntrada" : "dataSaida";
+        String mensagemFuturo = tipo == TipoMovimentacao.ENTRADA
+                ? "A data de entrada não pode ser futura" : "A data de saída não pode ser futura";
+        String futura = corpo(tipo, "", 7, "Data futura", HOJE.plusDays(1));
+        rejeitarCriacaoEEdicao(tipo, usuario, original.getId(), futura,
+                jsonPath("$.erros[0].campo").value(campo),
+                jsonPath("$.erros[0].mensagem").value(mensagemFuturo));
+
+        String corpo = corpo(tipo, "", 7, "Data invalida");
+        rejeitarCriacaoEEdicao(tipo, usuario, original.getId(), corpo.replace("\"" + HOJE + "\"", "null"),
+                jsonPath("$.erros[0].campo").value(campo));
+        rejeitarCriacaoEEdicao(tipo, usuario, original.getId(),
+                corpo.replace("\"" + HOJE + "\"", "\"data-invalida\""),
+                jsonPath("$.erros").isEmpty());
+
         if (tipo == TipoMovimentacao.ENTRADA) {
-            String corpo = corpo(tipo, "", 7, "Validade invalida")
-                    .replace(LocalDate.now().plusMonths(6).toString(), LocalDate.now().minusDays(1).toString());
-            rejeitarCriacaoEEdicao(tipo, usuario, original.getId(), corpo);
+            String validadeAnterior = corpo.replace(HOJE.plusMonths(6).toString(), "2020-01-01");
+            rejeitarCriacaoEEdicao(tipo, usuario, original.getId(), validadeAnterior,
+                    jsonPath("$.erros[0].campo").value("validadeConsistente"),
+                    jsonPath("$.erros[0].mensagem").value("A validade deve ser igual ou posterior à data de entrada"));
         }
         var salva = movimentacaoRepository.findById(original.getId()).orElseThrow();
         assertEquals(original.getData(), salva.getData());
@@ -285,29 +315,38 @@ class ResponsavelMovimentacaoIntegrationTest {
     @DisplayName("BUG-09: hoje e passado são aceitos, com validade opcional ou igual à entrada")
     void datasConsistentesSaoAceitas(TipoMovimentacao tipo, TipoUsuario perfil) throws Exception {
         Usuario usuario = criarUsuario(perfil);
-        for (LocalDate data : List.of(LocalDate.now(), LocalDate.now().minusDays(10))) {
-            for (String validade : List.of("null", "\"" + data + "\"")) {
-                String corpo = corpo(tipo, "", 3, "Data consistente", data)
-                        .replace("\"" + LocalDate.now().plusMonths(6) + "\"", validade);
-                mockMvc.perform(post(rota(tipo)).cookie(autenticar(usuario), csrf)
-                        .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(corpo))
-                        .andExpect(status().isCreated())
-                        .andExpect(jsonPath("$.data").value(data.toString()));
-                var original = movimentacaoRepository.findByTipoAndProdutoId(tipo, produto.getId()).stream()
-                        .max(java.util.Comparator.comparing(Movimentacao::getId)).orElseThrow();
-                mockMvc.perform(put(rota(tipo) + "/" + original.getId()).cookie(autenticar(usuario), csrf)
-                        .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(corpo))
-                        .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.data").value(data.toString()));
-            }
+        LocalDate ontem = HOJE.minusDays(1);
+        for (LocalDate data : List.of(HOJE, ontem)) {
+            LocalDate novaData = data.equals(HOJE) ? ontem : HOJE;
+            String criacao = corpo(tipo, "", 3, "Data consistente", data)
+                    .replace("\"" + HOJE.plusMonths(6) + "\"", "null");
+            String edicao = corpo(tipo, "", 4, "Data editada", novaData)
+                    .replace(HOJE.plusMonths(6).toString(), novaData.toString());
+            mockMvc.perform(post(rota(tipo)).cookie(autenticar(usuario), csrf)
+                    .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(criacao))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data").value(data.toString()));
+            var original = movimentacaoRepository.findByTipoAndProdutoId(tipo, produto.getId()).stream()
+                    .max(java.util.Comparator.comparing(Movimentacao::getId)).orElseThrow();
+            assertEquals(data, original.getData());
+            mockMvc.perform(put(rota(tipo) + "/" + original.getId()).cookie(autenticar(usuario), csrf)
+                    .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(edicao))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(novaData.toString()));
+            assertEquals(novaData, movimentacaoRepository.findById(original.getId()).orElseThrow().getData());
         }
     }
 
-    private void rejeitarCriacaoEEdicao(TipoMovimentacao tipo, Usuario usuario, Integer id, String corpo) throws Exception {
+    private void rejeitarCriacaoEEdicao(TipoMovimentacao tipo, Usuario usuario, Integer id, String corpo,
+                                       ResultMatcher... erros) throws Exception {
         for (var request : List.of(post(rota(tipo)), put(rota(tipo) + "/" + id))) {
             mockMvc.perform(request.cookie(autenticar(usuario), csrf)
                     .header("X-XSRF-TOKEN", csrf.getValue()).contentType(MediaType.APPLICATION_JSON).content(corpo))
-                    .andExpect(status().isBadRequest());
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.message").isNotEmpty())
+                    .andExpectAll(erros);
         }
     }
 
@@ -324,7 +363,7 @@ class ResponsavelMovimentacaoIntegrationTest {
     }
 
     private String corpo(TipoMovimentacao tipo, String campo, int quantidade, String motivo) {
-        return corpo(tipo, campo, quantidade, motivo, LocalDate.now());
+        return corpo(tipo, campo, quantidade, motivo, HOJE);
     }
 
     private String corpo(TipoMovimentacao tipo, String campo, int quantidade, String motivo, LocalDate dataMovimentacao) {
@@ -336,7 +375,7 @@ class ResponsavelMovimentacaoIntegrationTest {
         return """
                 {"quantidade":%d,"%s":"%s","dataValidade":"%s","motivo":"%s",
                  "fkProduto":%d,"fkLote":%d%s}
-                """.formatted(quantidade, data, dataMovimentacao, LocalDate.now().plusMonths(6), motivo,
+                """.formatted(quantidade, data, dataMovimentacao, HOJE.plusMonths(6), motivo,
                 produto.getId(), lote.getId(), campo);
     }
 
