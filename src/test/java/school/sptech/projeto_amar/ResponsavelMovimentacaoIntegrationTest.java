@@ -3,6 +3,7 @@ package school.sptech.projeto_amar;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -200,6 +201,26 @@ class ResponsavelMovimentacaoIntegrationTest {
         var original = movimentacaoRepository.findByTipoAndProdutoId(tipo, produto.getId()).getFirst();
         String registro = "$.content[?(@.id == " + original.getId() + ")]";
         mockMvc.perform(get(rota(tipo) + "/historico").param("size", "1000").cookie(autenticar(usuario)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(registro + ".dataValidade")
+                        .value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));
+    }
+
+    @Test
+    @DisplayName("BUG-08: histórico devolve validade nula para entrada antiga sem vínculo com lote")
+    void historicoDeEntradaSemVinculoComLote() throws Exception {
+        var entrada = new Movimentacao();
+        entrada.setData(LocalDate.now().minusDays(1));
+        entrada.setMotivo("Entrada histórica");
+        entrada.setTipo(TipoMovimentacao.ENTRADA);
+        entrada.setProduto(produto);
+        entrada.setQuantidade(2);
+        entrada.setUsuario(outroUsuario);
+        var salva = movimentacaoRepository.save(entrada);
+
+        String registro = "$.content[?(@.id == " + salva.getId() + ")]";
+        mockMvc.perform(get("/movimentacao/entrada/historico").param("size", "1000")
+                .cookie(autenticar(outroUsuario)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(registro + ".dataValidade")
                         .value(org.hamcrest.Matchers.contains(org.hamcrest.Matchers.nullValue())));

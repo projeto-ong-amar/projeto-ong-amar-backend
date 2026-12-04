@@ -68,6 +68,14 @@ O consumidor deve corrigir datas inconsistentes antes de reenviar. Requisições
 rejeitadas não alteram movimentações nem estoque. Não há correção automática
 de registros antigos; ao editá-los, envie datas válidas.
 
+## Validade no histórico de entrada (BUG-08)
+
+`GET /movimentacao/entrada/historico` devolve `dataValidade` no formato
+`yyyy-MM-dd`, ou `null` se a entrada não tiver lote vinculado ou validade.
+No histórico de saída, o campo vem como `null`.
+Veja o [reteste da issue #42](docs/bug-08-reteste.md) para confirmar se o
+ambiente integrado está servindo esse contrato.
+
 ## Responsável das movimentações (BUG-05 e BUG-06)
 
 Nos POSTs de `/movimentacao/entrada`, `/movimentacao/saida` e
