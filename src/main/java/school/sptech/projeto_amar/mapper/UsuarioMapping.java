@@ -25,9 +25,4 @@ public class UsuarioMapping {
     return user;
   }
 
-    public static UsuarioSessaoDTO toSessao(Usuario usuario) {
-      String tipo = usuario.getTipoUsuario() != null ? usuario.getTipoUsuario().name() : null;
-      return new UsuarioSessaoDTO(usuario.getId(), usuario.getNome(), usuario.getEmail(), tipo);
-    }
-
 }

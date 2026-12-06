@@ -24,12 +24,15 @@ CREATE TABLE IF NOT EXISTS produto_lote (
 CREATE TABLE IF NOT EXISTS usuario (
     id INT PRIMARY KEY AUTO_INCREMENT NOT NULL,
     nome VARCHAR(255) NOT NULL,
-    email VARCHAR(255) NOT NULL UNIQUE,
+    email VARCHAR(255) NOT NULL,
     senha VARCHAR(255) NOT NULL,
     tipo_usuario ENUM('ADMINISTRADOR', 'VOLUNTARIO') NOT NULL,
     status VARCHAR(45) NOT NULL,
     versao_token INT NOT NULL DEFAULT 0,
-    data_cadastro DATETIME(6) NULL DEFAULT NULL
+    data_cadastro DATETIME(6) NULL DEFAULT NULL,
+    email_ativo VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN status = 'ATIVO' THEN email END),
+    UNIQUE KEY uk_usuario_email_ativo (email_ativo),
+    KEY idx_usuario_email_status (email, status)
 );
 
 -- Bancos existentes são atualizados pelo ddl-auto=update em desenvolvimento.

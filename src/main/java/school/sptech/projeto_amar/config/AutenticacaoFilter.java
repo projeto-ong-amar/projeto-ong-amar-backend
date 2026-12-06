@@ -10,9 +10,9 @@ import io.jsonwebtoken.JwtException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.web.filter.OncePerRequestFilter;
+import school.sptech.projeto_amar.dto.usuario.UsuarioDetalhesDTO;
 import school.sptech.projeto_amar.service.AutenticacaoService;
 
 import java.io.IOException;
@@ -32,19 +32,16 @@ public class AutenticacaoFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
         String token = extrairTokenDoCookie(request);
 
-        if (token != null) {
+        if (token != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                String email = gerenciadorTokenJwt.getUsernameFromToken(token);
-                if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                    UserDetails userDetails = autenticacaoService.loadUserByUsername(email);
+                Integer id = gerenciadorTokenJwt.getUsuarioId(token);
+                UsuarioDetalhesDTO usuario = autenticacaoService.carregarPorId(id);
 
-                    if (gerenciadorTokenJwt.validateToken(token, userDetails)) {
-                        UsernamePasswordAuthenticationToken authToken =
-                                new UsernamePasswordAuthenticationToken(userDetails, null,
-                                        userDetails.getAuthorities());
-                        authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                        SecurityContextHolder.getContext().setAuthentication(authToken);
-                    }
+                if (gerenciadorTokenJwt.validateToken(token, usuario)) {
+                    UsernamePasswordAuthenticationToken authToken =
+                            new UsernamePasswordAuthenticationToken(usuario, null, usuario.getAuthorities());
+                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authToken);
                 }
             } catch (JwtException | AuthenticationException | IllegalArgumentException e) {
                 logger.debug("Token JWT inválido");

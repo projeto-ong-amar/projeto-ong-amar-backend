@@ -1,6 +1,5 @@
 package school.sptech.projeto_amar.service;
 
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
@@ -17,13 +16,15 @@ public class AutenticacaoService implements UserDetailsService {
     }
 
     @Override
-    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        Usuario usuario = usuarioRepository.findByEmail(email).orElseThrow(() -> new UsernameNotFoundException(
-                "Usuário com o email " + email + " não encontrado"));
+    public UsuarioDetalhesDTO loadUserByUsername(String email) throws UsernameNotFoundException {
+        Usuario usuario = usuarioRepository.findByEmailAndStatus(email, "ATIVO")
+                .orElseThrow(() -> new UsernameNotFoundException("Usuário ativo não encontrado"));
+        return new UsuarioDetalhesDTO(usuario);
+    }
 
-        if (usuario.getStatus().equals("INATIVO")) {
-            throw new UsernameNotFoundException("Usuário inativo!");
-        }
+    public UsuarioDetalhesDTO carregarPorId(Integer id) {
+        Usuario usuario = usuarioRepository.findByIdAndStatus(id, "ATIVO")
+                .orElseThrow(() -> new UsernameNotFoundException("Usuário ativo não encontrado"));
         return new UsuarioDetalhesDTO(usuario);
     }
 }
