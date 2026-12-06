@@ -154,6 +154,29 @@ A sintaxe `ADD COLUMN IF NOT EXISTS` foi removida por não ser suportada no
 MySQL 8. Se a coluna já existe com outra definição, revise o esquema antes de
 aplicar qualquer alteração manual.
 
+### Reutilização de e-mail de usuários excluídos
+
+A exclusão mantém o usuário inativo e seu histórico. O mesmo e-mail pode ser
+reutilizado no cadastro ou na edição, desde que não exista outra conta ativa
+com aquele endereço.
+
+Para atualizar um banco existente, faça backup e retire de serviço todas as
+instâncias antigas do backend. Confira se `SHOW INDEX FROM usuario` mostra o
+índice único global `email` e se não há status legados a revisar:
+
+```sql
+SELECT id, status FROM usuario
+WHERE status IS NULL OR BINARY status NOT IN ('ATIVO', 'INATIVO');
+```
+
+Com a nova versão pronta para subir, aplique uma vez
+[`docs/migracao-email-usuarios-ativos.sql`](docs/migracao-email-usuarios-ativos.sql)
+no banco correto e inicie somente a nova versão. O `ddl-auto=update` não substitui
+essa migração. Instalações criadas pelo novo `schema.sql` já têm o índice correto.
+As sessões anteriores à atualização exigem novo login. Não volte para a versão
+antiga com o banco já permitindo e-mails repetidos: ela busca usuários por e-mail
+sem distinguir entre ativos e inativos.
+
 ## Quick Start
 
 ### Pre-requisitos
@@ -195,6 +218,9 @@ Os alertas usam um SMTP Gmail configurado separadamente por `ALERT_MAIL_*`. A re
 | `ALERTS_TIME_ZONE` | Nao | Fuso do agendamento (padrao: `America/Sao_Paulo`) |
 
 ### Executar
+
+Em um MySQL novo, execute `src/main/resources/schema.sql` antes de iniciar o
+backend para criar as tabelas e a restrição de e-mail ativo.
 
 ```bash
 # Windows (PowerShell — carrega .env automaticamente)

@@ -43,7 +43,7 @@ class AutenticacaoServiceTest {
     @Test
     @DisplayName("Deve retornar UserDetails quando email existente e usuário ATIVO")
     void deveRetornarUserDetails() {
-        when(usuarioRepository.findByEmail("joao@email.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.findByEmailAndStatus("joao@email.com", "ATIVO")).thenReturn(Optional.of(usuario));
 
         UserDetails result = service.loadUserByUsername("joao@email.com");
 
@@ -54,7 +54,7 @@ class AutenticacaoServiceTest {
     @Test
     @DisplayName("Deve lançar exceção quando email não encontrado")
     void deveLancarExcecaoEmailNaoEncontrado() {
-        when(usuarioRepository.findByEmail("naoexiste@email.com")).thenReturn(Optional.empty());
+        when(usuarioRepository.findByEmailAndStatus("naoexiste@email.com", "ATIVO")).thenReturn(Optional.empty());
 
         assertThrows(UsernameNotFoundException.class,
                 () -> service.loadUserByUsername("naoexiste@email.com"));
@@ -63,11 +63,10 @@ class AutenticacaoServiceTest {
     @Test
     @DisplayName("Deve lançar exceção quando usuário INATIVO")
     void deveLancarExcecaoUsuarioInativo() {
-        usuario.setStatus("INATIVO");
-        when(usuarioRepository.findByEmail("joao@email.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.findByIdAndStatus(1, "ATIVO")).thenReturn(Optional.empty());
 
         assertThrows(UsernameNotFoundException.class,
-                () -> service.loadUserByUsername("joao@email.com"));
+                () -> service.carregarPorId(1));
     }
 }
 

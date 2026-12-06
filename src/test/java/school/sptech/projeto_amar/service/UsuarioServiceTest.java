@@ -1,5 +1,6 @@
 package school.sptech.projeto_amar.service;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -17,6 +19,7 @@ import school.sptech.projeto_amar.config.GerenciadorTokenJwt;
 import school.sptech.projeto_amar.domain.TokenRecuperacaoSenha;
 import school.sptech.projeto_amar.domain.Usuario;
 import school.sptech.projeto_amar.domain.enums.TipoUsuario;
+import school.sptech.projeto_amar.dto.usuario.UsuarioDetalhesDTO;
 import school.sptech.projeto_amar.dto.usuario.UsuarioTokenDTO;
 import school.sptech.projeto_amar.exception.usuarioExceptions.*;
 import school.sptech.projeto_amar.repository.TokenRecuperacaoSenhaRepository;
@@ -24,6 +27,7 @@ import school.sptech.projeto_amar.repository.UsuarioRepository;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -78,24 +82,33 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve cadastrar usuário com dados válidos")
         void deveCadastrarComSucesso() {
-            when(repository.existsByEmail(anyString())).thenReturn(false);
             when(passwordEncoder.encode(anyString())).thenReturn("senhaHasheada");
-            when(repository.save(any(Usuario.class))).thenReturn(usuario);
+            when(repository.saveAndFlush(any(Usuario.class))).thenReturn(usuario);
 
             Usuario resultado = service.cadastrar(usuario);
 
             assertNotNull(resultado);
             assertEquals("ATIVO", resultado.getStatus());
-            verify(repository).save(any(Usuario.class));
+            verify(repository).saveAndFlush(any(Usuario.class));
         }
 
         @Test
         @DisplayName("Deve lançar exceção quando email já cadastrado")
         void deveLancarExcecaoEmailDuplicado() {
-            when(repository.existsByEmail(anyString())).thenReturn(true);
+            when(repository.existsByEmailAndStatus(usuario.getEmail(), "ATIVO")).thenReturn(true);
 
             assertThrows(EmailJaCadastradoException.class, () -> service.cadastrar(usuario));
-            verify(repository, never()).save(any());
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void deveTraduzirColisaoNoIndiceDeEmailAtivoAposValidacao() {
+            var violacao = new ConstraintViolationException("Chave duplicada",
+                    new SQLException("Chave duplicada", "23000", 1062), "usuario.uk_usuario_email_ativo");
+            when(passwordEncoder.encode(anyString())).thenReturn("senhaHasheada");
+            when(repository.saveAndFlush(usuario)).thenThrow(new DataIntegrityViolationException("Conflito", violacao));
+
+            assertThrows(EmailJaCadastradoException.class, () -> service.cadastrar(usuario));
         }
     }
 
@@ -109,8 +122,8 @@ class UsuarioServiceTest {
             Authentication auth = mock(Authentication.class);
             when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class)))
                     .thenReturn(auth);
+            when(auth.getPrincipal()).thenReturn(new UsuarioDetalhesDTO(usuario));
             when(gerenciadorTokenJwt.generateToken(auth)).thenReturn("token-jwt");
-            when(repository.findByEmail("joao@email.com")).thenReturn(Optional.of(usuario));
 
             UsuarioTokenDTO resultado = service.login("joao@email.com", "Senha@123");
 
@@ -130,12 +143,10 @@ class UsuarioServiceTest {
         }
 
         @Test
-        @DisplayName("Deve retornar falha genérica quando email não encontrado após autenticação")
-        void deveLancarExcecaoEmailNaoEncontrado() {
+        @DisplayName("Deve retornar falha genérica quando não há usuário autenticado")
+        void deveRejeitarPrincipalInvalido() {
             Authentication auth = mock(Authentication.class);
             when(authenticationManager.authenticate(any())).thenReturn(auth);
-            when(gerenciadorTokenJwt.generateToken(auth)).thenReturn("token");
-            when(repository.findByEmail("joao@email.com")).thenReturn(Optional.empty());
 
             assertThrows(BadCredentialsException.class,
                     () -> service.login("joao@email.com", "Senha@123"));
@@ -149,7 +160,8 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve gerar token de uso único e enviar e-mail para usuário ativo")
         void deveSolicitarRecuperacaoParaUsuarioAtivo() {
-            when(repository.findByEmail("joao@email.com")).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateByEmailAndStatus("joao@email.com", "ATIVO"))
+                    .thenReturn(Optional.of(usuario));
 
             UsuarioService serviceComUrl = criarServiceComUrl();
             serviceComUrl.solicitarRecuperacaoSenha("joao@email.com");
@@ -172,7 +184,8 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Não deve enviar e-mail para endereço sem conta")
         void naoDeveRevelarEmailInexistente() {
-            when(repository.findByEmail("ausente@email.com")).thenReturn(Optional.empty());
+            when(repository.findForUpdateByEmailAndStatus("ausente@email.com", "ATIVO"))
+                    .thenReturn(Optional.empty());
 
             criarServiceComUrl().solicitarRecuperacaoSenha("ausente@email.com");
 
@@ -188,6 +201,9 @@ class UsuarioServiceTest {
             token.setTokenHash(gerarHash(tokenPuro));
             token.setExpiraEm(LocalDateTime.now().plusMinutes(15));
             token.setUtilizado(false);
+            when(tokenRecuperacaoSenhaRepository.findUsuarioIdByTokenHash(token.getTokenHash()))
+                    .thenReturn(Optional.of(usuario.getId()));
+            when(repository.findForUpdateById(usuario.getId())).thenReturn(Optional.of(usuario));
             when(tokenRecuperacaoSenhaRepository.findByTokenHashAndExpiraEmAfterAndUtilizadoFalse(
                     eq(gerarHash(tokenPuro)), any(LocalDateTime.class))).thenReturn(Optional.of(token));
             when(passwordEncoder.encode("NovaSenha@1")).thenReturn("novaSenhaHash");
@@ -203,8 +219,7 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve rejeitar token inexistente ou expirado")
         void deveRejeitarTokenInvalido() {
-            when(tokenRecuperacaoSenhaRepository.findByTokenHashAndExpiraEmAfterAndUtilizadoFalse(
-                    anyString(), any(LocalDateTime.class))).thenReturn(Optional.empty());
+            when(tokenRecuperacaoSenhaRepository.findUsuarioIdByTokenHash(anyString())).thenReturn(Optional.empty());
 
             assertThrows(IllegalArgumentException.class,
                     () -> criarServiceComUrl().redefinirSenha("token-invalido", "NovaSenha@1"));
@@ -287,9 +302,8 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve atualizar usuário com ID existente")
         void deveAtualizarComSucesso() {
-            when(repository.existsById(1)).thenReturn(true);
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
-            when(repository.save(any(Usuario.class))).thenReturn(usuario);
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
+            when(repository.saveAndFlush(any(Usuario.class))).thenReturn(usuario);
 
             Usuario novosDados = new Usuario();
             novosDados.setNome("Novo Nome");
@@ -299,7 +313,8 @@ class UsuarioServiceTest {
             Usuario resultado = service.atualizar(1, novosDados);
 
             assertNotNull(resultado);
-            verify(repository).save(any(Usuario.class));
+            verify(repository).saveAndFlush(any(Usuario.class));
+            verify(tokenRecuperacaoSenhaRepository).deleteByUsuarioId(1);
             assertEquals(1, usuario.getVersaoToken());
             assertEquals("Senha@123", usuario.getSenha());
             verifyNoInteractions(passwordEncoder);
@@ -308,7 +323,7 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve lançar exceção para ID inexistente")
         void deveLancarExcecaoIdInexistente() {
-            when(repository.existsById(99)).thenReturn(false);
+            when(repository.findForUpdateById(99)).thenReturn(Optional.empty());
 
             Usuario novosDados = new Usuario();
             assertThrows(UsuarioNaoEncontradoException.class,
@@ -321,7 +336,7 @@ class UsuarioServiceTest {
     class AlterarSenha {
         @Test
         void deveValidarSenhaAtualSalvarHashEInvalidarSessoes() {
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
             when(passwordEncoder.matches("Senha@123", usuario.getSenha())).thenReturn(true);
             when(passwordEncoder.encode("NovaSenha@1")).thenReturn("novoHash");
 
@@ -335,7 +350,7 @@ class UsuarioServiceTest {
 
         @Test
         void naoDeveAlterarSenhaQuandoAtualIncorreta() {
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
 
             assertThrows(IllegalArgumentException.class,
                     () -> service.alterarSenha(1, "incorreta", "NovaSenha@1"));
@@ -350,7 +365,7 @@ class UsuarioServiceTest {
         @Test
         void deveRejeitarUsuarioInativo() {
             usuario.setStatus("INATIVO");
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
 
             assertThrows(IllegalArgumentException.class,
                     () -> service.alterarSenha(1, "Senha@123", "NovaSenha@1"));
@@ -367,7 +382,7 @@ class UsuarioServiceTest {
         @DisplayName("Deve inativar usuário VOLUNTARIO existente")
         void deveInativarVoluntario() {
             usuario.setTipoUsuario(TipoUsuario.VOLUNTARIO);
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
             when(repository.save(any(Usuario.class))).thenReturn(usuario);
 
             service.remover(1);
@@ -379,9 +394,9 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve invalidar tokens ao encerrar sessão")
         void deveInvalidarTokensAoEncerrarSessao() {
-            when(repository.findByEmail("joao@email.com")).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
 
-            service.invalidarTokens("joao@email.com");
+            service.invalidarTokens(1);
 
             assertEquals(1, usuario.getVersaoToken());
             verify(repository).save(usuario);
@@ -390,7 +405,7 @@ class UsuarioServiceTest {
         @Test
         @DisplayName("Deve lançar exceção para ID inexistente")
         void deveLancarExcecaoIdInexistente() {
-            when(repository.findById(99)).thenReturn(Optional.empty());
+            when(repository.findForUpdateById(99)).thenReturn(Optional.empty());
 
             assertThrows(UsuarioNaoEncontradoException.class, () -> service.remover(99));
         }
@@ -399,7 +414,7 @@ class UsuarioServiceTest {
         @DisplayName("Deve lançar exceção ao remover último ADMINISTRADOR")
         void deveLancarExcecaoUltimoAdmin() {
             usuario.setTipoUsuario(TipoUsuario.ADMINISTRADOR);
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
             when(repository.findAllByTipoUsuarioAndStatus(TipoUsuario.ADMINISTRADOR, "ATIVO"))
                     .thenReturn(List.of(usuario));
 
@@ -414,7 +429,7 @@ class UsuarioServiceTest {
             outroAdmin.setId(2);
             outroAdmin.setTipoUsuario(TipoUsuario.ADMINISTRADOR);
 
-            when(repository.findById(1)).thenReturn(Optional.of(usuario));
+            when(repository.findForUpdateById(1)).thenReturn(Optional.of(usuario));
             when(repository.findAllByTipoUsuarioAndStatus(TipoUsuario.ADMINISTRADOR, "ATIVO"))
                     .thenReturn(List.of(usuario, outroAdmin));
             when(repository.save(any(Usuario.class))).thenReturn(usuario);

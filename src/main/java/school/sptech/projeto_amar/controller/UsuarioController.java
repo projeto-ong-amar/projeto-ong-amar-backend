@@ -56,7 +56,8 @@ public class UsuarioController {
         @ApiResponses({
                         @ApiResponse(responseCode = "201", description = "Usuário cadastrado com sucesso"),
                         @ApiResponse(responseCode = "400", description = "Dados inválidos"),
-                        @ApiResponse(responseCode = "403", description = "Acesso negado")
+                        @ApiResponse(responseCode = "403", description = "Acesso negado"),
+                        @ApiResponse(responseCode = "409", description = "E-mail em uso por outra conta ativa")
         })
         @PreAuthorize("hasRole('ADMINISTRADOR')")
         public ResponseEntity<UsuarioResponseDTO> cadastrar(@Valid @RequestBody UsuarioRequestDTO u) {
@@ -165,7 +166,7 @@ public class UsuarioController {
         public ResponseEntity<Void> logout(HttpServletResponse response,
                         @AuthenticationPrincipal UsuarioDetalhesDTO usuario) {
 
-                service.invalidarTokens(usuario.getUsername());
+                service.invalidarTokens(usuario.getId());
 
                 ResponseCookie cookie = ResponseCookie.from(COOKIE_NOME, "")
                                 .httpOnly(true)
@@ -221,7 +222,8 @@ public class UsuarioController {
                         @ApiResponse(responseCode = "200", description = "Usuário atualizado com sucesso"),
                         @ApiResponse(responseCode = "400", description = "Dados inválidos"),
                         @ApiResponse(responseCode = "403", description = "Acesso negado"),
-                        @ApiResponse(responseCode = "404", description = "Usuário não encontrado")
+                        @ApiResponse(responseCode = "404", description = "Usuário não encontrado"),
+                        @ApiResponse(responseCode = "409", description = "E-mail em uso por outra conta ativa")
         })
         @PreAuthorize("hasRole('ADMINISTRADOR')")
         public ResponseEntity<UsuarioResponseDTO> atualizar(

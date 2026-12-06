@@ -1,5 +1,8 @@
 package school.sptech.projeto_amar.service;
 
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -12,10 +15,9 @@ import school.sptech.projeto_amar.config.GerenciadorTokenJwt;
 import school.sptech.projeto_amar.domain.TokenRecuperacaoSenha;
 import school.sptech.projeto_amar.domain.Usuario;
 import school.sptech.projeto_amar.domain.enums.TipoUsuario;
+import school.sptech.projeto_amar.dto.usuario.UsuarioDetalhesDTO;
 import school.sptech.projeto_amar.dto.usuario.UsuarioTokenDTO;
-import school.sptech.projeto_amar.dto.usuario.UsuarioSessaoDTO;
 import school.sptech.projeto_amar.exception.usuarioExceptions.*;
-import school.sptech.projeto_amar.mapper.UsuarioMapping;
 import school.sptech.projeto_amar.repository.TokenRecuperacaoSenhaRepository;
 import school.sptech.projeto_amar.repository.UsuarioRepository;
 
@@ -30,6 +32,8 @@ import java.util.Objects;
 
 @Service
 public class UsuarioService {
+  private static final String INDICE_EMAIL_ATIVO = "uk_usuario_email_ativo";
+
   private final UsuarioRepository repository;
   private final PasswordEncoder passwordEncoder;
   private final GerenciadorTokenJwt gerenciadorTokenJwt;
@@ -56,7 +60,7 @@ public class UsuarioService {
   }
 
   public Usuario cadastrar(Usuario u) {
-    if (repository.existsByEmail(u.getEmail())) {
+    if (repository.existsByEmailAndStatus(u.getEmail(), "ATIVO")) {
       throw new EmailJaCadastradoException();
     }
 
@@ -64,28 +68,26 @@ public class UsuarioService {
     u.setSenha(senhaHashed);
     u.setStatus("ATIVO");
 
-    return repository.save(u);
+    return salvarComEmailUnico(u);
   }
 
   public UsuarioTokenDTO login(String email, String senha) {
     UsernamePasswordAuthenticationToken credenciais = new UsernamePasswordAuthenticationToken(email, senha);
 
     Authentication auth = authenticationManager.authenticate(credenciais);
+    if (!(auth.getPrincipal() instanceof UsuarioDetalhesDTO usuario)) {
+      throw new BadCredentialsException("Credenciais inválidas");
+    }
 
     String token = gerenciadorTokenJwt.generateToken(auth);
-
-    Usuario usuario = repository.findByEmail(email)
-        .orElseThrow(
-            () -> new org.springframework.security.authentication.BadCredentialsException("Credenciais inválidas"));
-
-    UsuarioSessaoDTO sessao = UsuarioMapping.toSessao(usuario);
-    return new UsuarioTokenDTO(sessao.id(), sessao.nome(), sessao.email(), sessao.tipoUsuario(), token);
+    return new UsuarioTokenDTO(usuario.getId(), usuario.getNome(), usuario.getUsername(),
+        usuario.getTipoUsuario(), token);
   }
 
   @Transactional
   public void solicitarRecuperacaoSenha(String email) {
-    Usuario usuario = repository.findByEmail(email).orElse(null);
-    if (usuario == null || !"ATIVO".equals(usuario.getStatus())) {
+    Usuario usuario = repository.findForUpdateByEmailAndStatus(email, "ATIVO").orElse(null);
+    if (usuario == null) {
       return;
     }
 
@@ -108,16 +110,19 @@ public class UsuarioService {
 
   @Transactional
   public void redefinirSenha(String token, String novaSenha) {
-    TokenRecuperacaoSenha tokenRecuperacao = tokenRecuperacaoSenhaRepository
-        .findByTokenHashAndExpiraEmAfterAndUtilizadoFalse(gerarHash(token), LocalDateTime.now())
+    String hash = gerarHash(token);
+    // Bloqueie a conta antes de conferir o token, na mesma ordem da edição e da exclusão.
+    Usuario usuario = tokenRecuperacaoSenhaRepository.findUsuarioIdByTokenHash(hash)
+        .flatMap(repository::findForUpdateById)
+        .filter(u -> "ATIVO".equals(u.getStatus()))
         .orElseThrow(() -> new IllegalArgumentException("Token de recuperação inválido ou expirado"));
 
-    Usuario usuario = tokenRecuperacao.getUsuario();
-    if (!"ATIVO".equals(usuario.getStatus())) {
-      throw new IllegalArgumentException("Token de recuperação inválido ou expirado");
-    }
+    TokenRecuperacaoSenha tokenRecuperacao = tokenRecuperacaoSenhaRepository
+        .findByTokenHashAndExpiraEmAfterAndUtilizadoFalse(hash, LocalDateTime.now())
+        .orElseThrow(() -> new IllegalArgumentException("Token de recuperação inválido ou expirado"));
 
     usuario.setSenha(passwordEncoder.encode(novaSenha));
+    invalidarTokens(usuario);
     tokenRecuperacao.setUtilizado(true);
     repository.save(usuario);
     tokenRecuperacaoSenhaRepository.save(tokenRecuperacao);
@@ -125,7 +130,7 @@ public class UsuarioService {
 
   @Transactional
   public void alterarSenha(Integer usuarioId, String senhaAtual, String novaSenha) {
-    Usuario usuario = repository.findById(usuarioId).orElseThrow(UsuarioNaoEncontradoException::new);
+    Usuario usuario = repository.findForUpdateById(usuarioId).orElseThrow(UsuarioNaoEncontradoException::new);
     if (!"ATIVO".equals(usuario.getStatus()) || !passwordEncoder.matches(senhaAtual, usuario.getSenha())) {
       throw new IllegalArgumentException("Senha atual incorreta");
     }
@@ -161,21 +166,31 @@ public class UsuarioService {
     return usuarios;
   }
 
+  @Transactional
   public Usuario atualizar(Integer id, Usuario u) {
-    if (!repository.existsById(id)) {
-      throw new UsuarioNaoEncontradoException();
+    Usuario usuarioExistente = repository.findForUpdateById(id)
+        .filter(usuario -> "ATIVO".equals(usuario.getStatus()))
+        .orElseThrow(UsuarioNaoEncontradoException::new);
+    if (repository.existsByEmailAndStatusAndIdNot(u.getEmail(), "ATIVO", id)) {
+      throw new EmailJaCadastradoException();
     }
 
-    Usuario usuarioExistente = repository.findById(id).orElseThrow(UsuarioNaoEncontradoException::new);
+    if (!Objects.equals(usuarioExistente.getEmail(), u.getEmail())) {
+      tokenRecuperacaoSenhaRepository.deleteByUsuarioId(id);
+    }
     usuarioExistente.setNome(u.getNome());
     usuarioExistente.setEmail(u.getEmail());
     invalidarTokens(usuarioExistente);
 
-    return repository.save(usuarioExistente);
+    return salvarComEmailUnico(usuarioExistente);
   }
 
+  @Transactional
   public void remover(Integer id) {
-    Usuario usuario = repository.findById(id).orElseThrow(UsuarioNaoEncontradoException::new);
+    Usuario usuario = repository.findForUpdateById(id).orElseThrow(UsuarioNaoEncontradoException::new);
+    if ("INATIVO".equals(usuario.getStatus())) {
+      return;
+    }
 
     if (usuario.getTipoUsuario().equals(TipoUsuario.ADMINISTRADOR)) {
       List<Usuario> administradores = repository.findAllByTipoUsuarioAndStatus(TipoUsuario.ADMINISTRADOR, "ATIVO");
@@ -185,7 +200,23 @@ public class UsuarioService {
     }
     usuario.setStatus("INATIVO");
     invalidarTokens(usuario);
+    tokenRecuperacaoSenhaRepository.deleteByUsuarioId(id);
     repository.save(usuario);
+  }
+
+  private Usuario salvarComEmailUnico(Usuario usuario) {
+    try {
+      return repository.saveAndFlush(usuario);
+    } catch (DataIntegrityViolationException exception) {
+      if (exception.getCause() instanceof ConstraintViolationException violacao) {
+        String restricao = violacao.getConstraintName();
+        if (INDICE_EMAIL_ATIVO.equals(restricao)
+            || ("usuario." + INDICE_EMAIL_ATIVO).equals(restricao)) {
+          throw new EmailJaCadastradoException();
+        }
+      }
+      throw exception;
+    }
   }
 
   private String gerarToken() {
@@ -204,8 +235,9 @@ public class UsuarioService {
     }
   }
 
-  public void invalidarTokens(String email) {
-    Usuario usuario = repository.findByEmail(email).orElseThrow(UsuarioNaoEncontradoException::new);
+  @Transactional
+  public void invalidarTokens(Integer id) {
+    Usuario usuario = repository.findForUpdateById(id).orElseThrow(UsuarioNaoEncontradoException::new);
     invalidarTokens(usuario);
     repository.save(usuario);
   }
