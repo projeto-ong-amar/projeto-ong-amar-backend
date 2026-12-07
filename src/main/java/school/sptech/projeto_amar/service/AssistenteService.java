@@ -600,19 +600,12 @@ public class AssistenteService {
                                   ]
                                 }
                                 Regras obrigatórias do conteúdo:
-                                - Use somente informações existentes nos dados do banco enviados ou obtidas pelas ferramentas disponíveis.
+                                - Use somente informações existentes nos dados do banco enviados abaixo.
                                 - Não invente processos, contextos ou entidades externas.
                                 - Não mencione doadores, campanhas, FIFO, sustentabilidade ou estratégias externas se isso não estiver nos dados.
                                 - A análise deve citar explicitamente números presentes nos dados.
                                 - Gere de 1 a 3 tabelas curtas resumindo visualmente os dados mais relevantes do relatório.
                                 - Cada tabela deve ter no máximo 10 linhas e 4 colunas, e todos os valores devem ser textos simples vindos dos dados.
-
-                                Ferramentas disponíveis (chame quando relevante para enriquecer a análise):
-                                - consultarItensEntradaPorPeriodo(dataInicio, dataFim): itens que entraram no estoque no período.
-                                - consultarItensSaidaPorPeriodo(dataInicio, dataFim): itens que saíram do estoque no período.
-                                - consultarItensEmEstoque(): total de itens atualmente em estoque.
-                                - consultarProdutosEmRiscoVencimento(dataInicio, dataFim): produtos com risco de vencimento no período.
-                                Use as ferramentas para complementar os dados quando a pergunta exigir período, tendência ou risco de vencimento.
 
                                 Pergunta do usuário:
                                 %s
@@ -623,15 +616,7 @@ public class AssistenteService {
                                 .formatted(tipoRelatorio, perguntaFinal, contextoPeriodo + "\n\n" + dadosRelatorio.texto());
 
                 try {
-                        if (!toolCallbacks.isEmpty()) {
-                                var options = ToolCallingChatOptions.builder()
-                                                .toolCallbacks(toolCallbacks)
-                                                .build();
-                                String respostaIa = chatModel.call(new Prompt(msg, options))
-                                                .getResult().getOutput().getText();
-                                return construirResultadoIa(respostaIa, tipoRelatorio, dadosRelatorio);
-                        }
-
+                        // Os dados já estão completos no prompt; evitar tool-calling reduz round-trips/latência.
                         String respostaIa = chatModel.call(new Prompt(msg))
                                         .getResult().getOutput().getText();
                         return construirResultadoIa(respostaIa, tipoRelatorio, dadosRelatorio);
