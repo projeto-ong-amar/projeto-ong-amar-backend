@@ -6,8 +6,29 @@ Format: [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
 
 ## [Unreleased]
 
+## [0.4.0](2026-12-07)
+
+### Performance
+
+- reduz latência na geração de relatórios ao remover tool-calling redundante na chamada de IA (os dados do relatório já são enviados completos no prompt) (#55)
+
+### Bug Fixes
+
+- documenta endpoints de preview de relatórios do assistente (`POST /assistente/relatorio/*/preview`) usados pelo fluxo "Ver na tela" (#26)
+- expõe erro seguro de estoque disponível e corrige respostas de erro sem detalhes internos (#47, #41)
+- calcula alertas do dashboard com dados reais e persiste configuração global (#44)
+- inclui validade no histórico de entrada (#43)
+- valida datas de entrada, saída e validade; persiste data na edição de movimentação (#40, #39)
+- impede nome de produto duplicado na edição (#38)
+- preserva/define responsável da movimentação pela sessão autenticada (#36, #37)
+- exige senha atual na alteração de senha (#35)
+- inclui id no retorno de usuários para permitir edição/exclusão (#34)
+- inclui data de cadastro na listagem de usuários e permite migrar cadastros antigos (#48)
+- filtra relatórios por período e evita travamento na geração com IA
+
 ### Features
 
+- permite reutilizar e-mails de contas excluídas (#54)
 - integra SMTP Gmail separado para notificações de estoque baixo, risco de vencimento e novas entradas/saídas, mantendo a recuperação de senha via SMTP original
 - persiste preferências individuais de notificação e configurações de métricas no backend
 - dispara alertas de movimentação e estoque após confirmação da transação; `PERDA` reavalia estoque baixo sem ser enviada como nova saída
@@ -15,12 +36,11 @@ Format: [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
 - agenda resumo diário de lotes próximos do vencimento
 - conecta as configurações do frontend aos endpoints de preferências e métricas
 
-### Tests
+### Tests / Docs
 
+- adiciona cobertura e documentação de reteste para alertas, movimentações, usuários e respostas de erro (issues #31/#32/#07/#08/#11/#12/#14)
 - adiciona testes de serviço para configurações e regras de disparo de notificações
 - verifica que o listener enfileira o trabalho sem aguardar o envio SMTP
-- valida build e testes do backend
-
 
 ## [0.3.0](2026-08-17)
 
